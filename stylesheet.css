@@ -1,21 +1,25 @@
 .score {
-	text-indent: 200px;
-	font-size: 2em;
+    font-size: 2em;
 }
-  
-.explanation{
+
+.explanation {
     display: none;
-   
-    margin:200px;
+    max-width: 800px;
+    margin: 20px;
 }
 
+.panel {
+    margin: 10px;
+}
 
-
-canvas {
-	
-  	height:  50%;
-  	padding: 10px;
+#game {
+    padding: 10px;
     border: 1px solid #d3d3d3;
     background-color: #f1f1f1;
+    max-width: 95vw;
 }
 
+#chart {
+    border: 1px solid #d3d3d3;
+    background-color: #fafafa;
+}
