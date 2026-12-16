@@ -1,354 +1,99 @@
-var redblock;
-var g=10;
-var dt=0.1;
-var fullwidth=800;
-var fullheight=600;
-var vtyp=20;
-var drag=0.1; //drag coefficent
-var bounce=0.5;    //How much speed is kept when hitting a wall. 0=full stop, 1=full elastic (will fail then)
-var Fx=0;   //tryk i x-retningen controlled by arrows
-var Fy=0;   //tryk i y-retning, husk ned er positiv
-var patience=0.95;   //the chance a random does not change direction
+// script.js: browser side only, meaning drawing, the keyboard and the info panel.
+// The game itself and the learning live in core.js.
 
-//var step=0.00001; //size of random steps during machine learning
-var step=0.0001;
-var caught=0; //to be briefly made 1 if the swarm catches their target
-var penaltymean=0;      //the mean of the penalties
+var world;
+var keys = { left: 0, right: 0, up: 0, down: 0 };
+var paused = false;
+var showClones = false;
 
-var n=0;    //dummy variabel
-var t=0;    //dummy variable counting steps
-var tarray=[100];   //An array containing the times of catching the target
-var tmean=0;    //to be used for calculating mean times
-var m=0;    //dummy variabel counting nr of times the blue army have caught the green block
+document.addEventListener('keydown', function (e) { setKey(e.keyCode, 1, e); });
+document.addEventListener('keyup', function (e) { setKey(e.keyCode, 0, e); });
 
-var qweight1=math.zeros(4);       //for taking weighted mean of weights when updatin neural network
-
-var pointmax=0;                    //for containing max points gained
-var pointsarray=math.zeros(14);
-
-var youcaught=0;
-var itcaught=0;
-
-var paused=0;       //can become one when paused
-var bar1width=0.5
-
-
-document.addEventListener("keydown",pressdown);
-document.addEventListener("keyup",letgo);
-
-function pressdown(event){      //if a key is pressed
-    const key=event.keyCode;
-  
-    switch(key){
-        case 37: //left arrow
-            Fx=-1;
-           
-            break;
-        case 38: //up arrow
-            Fy=-1;
-            break;
-        case 39: //Right arrow
-            Fx=1;
-            break;
-        case 40: //down arrow
-            Fy=1;
-            break;
-
+function setKey(code, val, e) {
+    switch (code) {
+        case 37: keys.left = val; break;
+        case 38: keys.up = val; break;
+        case 39: keys.right = val; break;
+        case 40: keys.down = val; break;
+        default: return;
     }
+    e.preventDefault();   // keep the arrow keys from scrolling the page
 }
 
-function letgo(event){
-    
-    switch(event.keyCode){
-        case 37: //left arrow
-            Fx=0;
-            
-            break;
-        case 38: //up arrow
-            Fy=0;
-            break;
-        case 39: //Right arrow
-            Fx=0;
-            break;
-        case 40: //down arrow
-            Fy=0;
-            break;
+var canvas, ctx, chart, chartCtx;
 
-    }
-
-}
 function startGame() {
-    redblock=new component(25, 25, "red", 250, 350, 0, 0, 1);
-    greenblock=new component(20,20, "green", 200,360, 20,0, 0);
-    bluearmy=[new neural_component(10,10,"purple", 100,100,0,0),
-    new neural_component(10,10,"blue", 150,150,0,0),
-    new neural_component(10,10,"blue", 50,50,0,0),
-    new neural_component(10,10,"blue", 200,200,0,0),
-    new neural_component(10,10,"blue", 250,250,0,0),
-    new neural_component(10,10,"blue",300,300,0,0),
-    new neural_component(10,10,"blue",350,350,0,0),
-    new neural_component(10,10,"blue",400,400,0,0),
-    new neural_component(10,10,"blue",450,450,0,0),
-    new neural_component(10,10,"blue",500,500,0,0),
-    new neural_component(10,10,"blue",300,300,0,0),
-    new neural_component(10,10,"blue",300,300,0,0),
-    new neural_component(10,10,"blue",300,300,0,0),
-    new neural_component(10,10,"blue",300,300,0,0)];
-
-    gradientWorker= new gradientFunction(); //For calculating gradients
-
-    for (var i = bluearmy.length - 1; i >= 0; i--) {
-        bluearmy[i].randomize();
-        bluearmy[i].randomize();
-        bluearmy[i].randomize();
-    }
-
-    
-    myGameArea.start();
-    setWeightstring();
-
+    canvas = document.getElementById('game');
+    canvas.width = CFG.width;
+    canvas.height = CFG.height;
+    ctx = canvas.getContext('2d');
+    chart = document.getElementById('chart');
+    chartCtx = chart.getContext('2d');
+    world = new World();
+    setInterval(tick, 10);
+    setInterval(updatePanel, 250);
 }
 
-var myGameArea = {
-    canvas : document.createElement("canvas"),
-    start : function() {
-        this.canvas.width = fullwidth;
-        this.canvas.height = fullheight;
-        this.context = this.canvas.getContext("2d");
-        document.body.insertBefore(this.canvas, document.body.childNodes[0]);
-        this.interval=setInterval(UpdateGameArea, 10);
-    },
-    clear : function(){
-        this.context.clearRect(0,0, this.canvas.width, this.canvas.height);
-    }
+function tick() {
+    if (paused) return;
+    world.step(keys.right - keys.left, keys.down - keys.up);
+    draw();
 }
 
-
-
-function component(width, height, color, x, y,vx,vy,player) {
-    //player is either 1 (player controlled) or 0 (random controlled)
-    this.width = width;
-    this.height = height;
-    //this.penalty=1; //Will be used for neural network. You get a penalty for distance from target
-    this.x = x;
-    this.y = y;  
-    this.vx= vx;
-    this.vy= vy;
-    this.v2=vx**2+vy**2;
-    this.ax=0;
-    this.ay=0;
-
-    
-
-    
-    this.move=function(){
-        //this.v2=this.vx**2+this.vy**2;    //former speed squared
-        if(player==1){  //player control
-            this.ax=Fx*vtyp*(1+1/(this.v2+0.1));//-this.v2*drag*Math.sign(this.vx); //random acceleration and drag
-            this.ay=Fy*vtyp*(1+1/(this.v2+0.1));//-this.v2*drag*Math.sign(this.vy);
-        }else{  //randomly changes direction
-            if(Math.random()>patience){
-            //change direction occasionally
-                this.ax=(Math.random()*2-1)*vtyp;
-                this.ay=(Math.random()*2-1)*vtyp;
-            }
-        }
-        this.vx=this.vx+this.ax*dt;
-        this.vy=this.vy+this.ay*dt;      //updating speeds
-        this.v2=this.vy**2+this.vx**2;
-        this.x +=this.vx*dt+0.5*this.ax*(dt**2);
-        this.y +=this.vy*dt+0.5*this.ay*(dt**2);
-
-        if(this.x<0){
-            this.vx*=-1*bounce;
-            this.x*=-1;
-            
-        } else if(this.x>fullwidth-this.width){
-            this.vx*=-1*bounce;
-            this.x=2*(fullwidth-this.width)-this.x;
-        }
-        if(this.y<0){
-            this.vy*=-1*bounce;
-            this.y*=-1;
-        }else if(this.y>fullheight-this.height){
-            this.vy*=-1*bounce;
-            this.y=2*(fullheight-this.height)-this.y;
-        }
-       
-    }
-
-    this.restart=function(){
-        this.x=Math.random()*fullwidth;
-        this.y=Math.random()*fullheight;
-        this.vx=(Math.random()*1.8-0.9)*vtyp;
-        this.vy=(Math.random()*1.8-0.9)*vtyp;
-        this.ax=0;
-        this.ay=0;
-    }
-     
-
-    
-
-
-    this.update = function(){
-        ctx = myGameArea.context;
-        ctx.fillStyle = color;
-        ctx.fillRect(this.x, this.y, this.width, this.height);
-    }
+function drawBody(b, color) {
+    ctx.fillStyle = color;
+    ctx.fillRect(b.x - b.size / 2, b.y - b.size / 2, b.size, b.size);
 }
 
-
-function UpdateGameArea(){
-
-    if(paused==1){
-        return;
-    }
-    myGameArea.clear();
-    redblock.move();
-    redblock.update();
-    greenblock.move();
-
-    
-    if((redblock.x-greenblock.x)**2+(redblock.y-greenblock.y)**2<500){  //closer than 20 now
-        greenblock.restart();   //greenblock disappears and reappears
-        youcaught++;
-        document.getElementById("yourscore").innerHTML="Red score: "+youcaught;
-    }
-    greenblock.update();
-    for (var i = bluearmy.length - 1; i >= 0; i--) {
-        bluearmy[i].calculate(redblock,greenblock);
-        bluearmy[i].move();
-        if(i==0){
-        bluearmy[i].update();
-        }
-        
-    }
-
-    for (var i = 0; i < bluearmy.length; i++) {
-
-        
-
-
-        if((bluearmy[i].x-redblock.x)**2+(bluearmy[i].y-redblock.y)**2<500){    //caught by a blue
-            caught=1;
-                
-            if(i==0){
-                caught=2;//caught by main blue one
-                    
-                    
-
-                    
-            }
-           
-        break;
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (showClones) {
+        for (var i = 0; i < world.clones.length; i++) {
+            drawBody(world.clones[i], world.cloneDone[i] ? 'rgba(128,0,128,0.5)' : 'rgba(128,0,128,0.18)');
         }
     }
-    if(caught>0 || n>100){ //Either caught or we have waited too long
-        
-        
-        if(step>0.00001){
-            step=step*0.99;
-        }else{
-            step=step*0.999;
-        }
-            
-            
-        penaltymean=0;
-        for (var i = bluearmy.length - 1; i >= 0; i--) {
-                bluearmy[i].penalty=(bluearmy[i].x-redblock.x)**2+(bluearmy[i].y-redblock.y)**2;
-                //penalties equals distance squared at the time they are caught.
-                penaltymean+=bluearmy[i].penalty;       //to calculate the mean distance squared
-        }
-
-        penaltymean=penaltymean/bluearmy.length;    //mean distance squared
-
-        if(caught==2){
-            redblock.restart();    //only restart if nr 0 caught it
-            itcaught++;
-            document.getElementById("itsscore").innerHTML="Purple score: "+itcaught;
-                
-        }
-
-        caught=0;                   //reset
-
-        
-           
-        if(n>30){ //Store parameters and penalties, unless it was caught in under 30 moves
-            if(gradientWorker.params.length>100){
-                gradientWorker.params=[];
-                gradientWorker.loss=[];
-            }
-            for (var i=bluearmy.length -1; i>=0; i--){
-                gradientWorker.params.push( bluearmy[i].weight1); 
-                gradientWorker.loss.push(bluearmy[i].penalty/penaltymean);
-                
-
-            }
-
-            gradientWorker.findGradient(bluearmy[0].weight1,bluearmy[0].penalty/penaltymean);
-            //Now gradientWorker.gradient has been updated 
-            for (var i = 0; i< bluearmy[0].weight1.length; i++){
-                bluearmy[0].weight1.set([i], bluearmy[0].weight1.get([i])+gradientWorker.gradient.get([i])*step);
-                //Updating weights of number 0
-
-            }
-
-            for(var i=1; i<bluearmy.length; i++){ //Change all others to match number zero and randomize
-                bluearmy[i].weight1=bluearmy[0].weight1;
-                bluearmy[i].randomize();
-
-            }
-            
-
-        }
-            
-
-
-        for(var i=bluearmy.length -1; i>0; i--){ //Reset all back to number 0
-            bluearmy[i].x=bluearmy[0].x;            
-            bluearmy[i].y=bluearmy[0].y;
-            bluearmy[i].vx=bluearmy[0].vx;
-            bluearmy[i].vy=bluearmy[0].vy;
-        }
-        n=0;
-        setWeightstring();
-    }
-    
-
-
-    n+=1;
-
-
-    
-
+    drawBody(world.green, 'green');
+    drawBody(world.red, 'red');
+    drawBody(world.purple, 'purple');
 }
 
-
-function setWeightstring(){
-    weightstring="Weights: ";
-    weightarray=["Own position: ","Own velocity: ","Red position: ","Red velocity: ", "Green position: "];
-    for (var i =0; i< 5;  i++) {
-        weightstring = weightstring + "<br>"+weightarray[i]+math.floor((bluearmy[0].weight1.get([i])*1000000));
-    }
-    document.getElementById('values').innerHTML=weightstring+"<br>";
-    stepstring="Step Size: <br> "+(step*1000000);
-    document.getElementById('stepsize').innerHTML=stepstring;
+function updatePanel() {
+    document.getElementById('yourscore').textContent = 'Red score: ' + world.redScore;
+    document.getElementById('itsscore').textContent = 'Purple score: ' + world.purpleScore;
+    document.getElementById('rounds').textContent = world.rounds;
+    drawChart();
 }
 
-function showExplanation(){
-    if(paused==0){
-        document.getElementById('exp').style.display='inline';
-        paused=1;
-        document.getElementById('pausebtn').innerHTML="Back to the game";
-
-       setWeightstring();
-    }else{
-        document.getElementById('exp').style.display='none';
-        paused=0;
-        document.getElementById('pausebtn').innerHTML="So how does it work?";
+// Purple's average distance to red, per round, smoothed. Going down = learning.
+function drawChart() {
+    var h = world.history, W = chart.width, H = chart.height;
+    chartCtx.clearRect(0, 0, W, H);
+    if (h.length < 2) return;
+    var sm = [], s = h[0];
+    for (var i = 0; i < h.length; i++) { s = 0.9 * s + 0.1 * h[i]; sm.push(s); }
+    var show = sm.slice(-W), max = 500;
+    chartCtx.strokeStyle = 'purple';
+    chartCtx.beginPath();
+    for (i = 0; i < show.length; i++) {
+        var y = H - Math.min(show[i], max) / max * H;
+        if (i === 0) chartCtx.moveTo(i, y); else chartCtx.lineTo(i, y);
     }
-
+    chartCtx.stroke();
 }
 
+function showExplanation() {
+    paused = !paused;
+    document.getElementById('exp').style.display = paused ? 'block' : 'none';
+    document.getElementById('pausebtn').textContent = paused ? 'Back to the game' : 'So how does it work?';
+}
 
+function toggleClones() {
+    showClones = document.getElementById('clonebox').checked;
+}
 
+function resetBrain() {
+    world.trainer = new Trainer();
+    world.history = [];
+    world.rounds = 0;
+    world.resetClones();
+}
